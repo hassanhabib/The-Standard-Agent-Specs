@@ -1,5 +1,5 @@
 # The Standard for Agents — Specification
-**Version 1.18**
+**Version 1.19**
 
 A **normative, language-neutral** blueprint for building a Tri-Nature agent framework
 in any language (JavaScript, .NET, Go, Rust, Python, …). The reference implementation
@@ -205,6 +205,17 @@ an unsourced result so every existing broker keeps working; §3.2's context carr
 run recalled; and §4.2 adds **citation**: opt-in, off by default, appended by the implementation
 after the Judge to a run that answered, never to one that did not. It claims what the
 implementation can know — that a source was recalled into the run — and nothing more.
+
+**Version 1.19** lets a run be watched by a machine as well as read by a person. The stream's
+status events (§4.14) were prose — "gate refused the request", "using tool: calculator" — written
+for a person and never for a consumer, so a dashboard, a test harness or a studio that draws the
+run had one way to learn what the loop decided: parse the sentence and hope it never changes. The
+first studio built on the stream found the gap at once: it could show a gate refusing and could
+not show a gate accepting, because an accepted request was never said at all. §4.14.2 adds
+**signals**: a closed vocabulary of the loop's decisions — what was recalled, what each guardian
+ruled, which tools a turn offered and which it denied, an act starting, completing or waiting for
+a person, a budget running out — carried on status events as structured data beside the prose.
+Optional, additive, and invisible to a consumer that reads only text.
 
 ---
 
@@ -1457,6 +1468,65 @@ event, so a person watching sees the count move while the call is answered:
 An implementation that carries no spending events is conformant; a consumer that reads only usage
 events reads exactly what it read before they existed.
 
+#### 4.14.2 Signals: what the loop decided, as it decides it (Full, OPTIONAL capability)
+
+A status event's text is written for a person. A consumer that is not a person — a dashboard, a
+test harness, a studio that animates the run — needs the same moments as data: a sentence can be
+reworded in any release, and a decision that is never voiced (a request the gate accepted) cannot
+be parsed at all. A **signal** is the loop's decision at the moment it is made, in a closed
+vocabulary, carried on the stream beside the prose.
+
+```
+enum SignalKind {
+  Recalled,          // Data: a source contributed to this turn's context
+  GateAccepted,      // the gate let the request in
+  GateRefused,       // the gate refused it (§4.2)
+  Redacted,          // values were tokenized before the Brain saw them (§4.6)
+  JudgeAccepted,     // the judge approved the draft
+  JudgeRejected,     // the judge sent the draft back, or refused after its retries
+  ContractRejected,  // the draft failed its declared contract and is being revised (§4.2)
+  ToolsOffered,      // the tools this turn offers the Brain, after selection and the perimeter
+  ToolDenied,        // a tool the Brain asked for was not allowed to run
+  ApprovalRequired,  // an act is held for a person (§4.9)
+  ToolStarted,       // an act began
+  ToolCompleted,     // an act returned
+  BudgetExceeded     // the run stopped at its budget (§4.10)
+}
+
+record AgentSignal {
+  kind     : SignalKind
+  subjects : Text[]   // what it concerns: the sources recalled, the tools offered, the tool acted
+                      // on, the labels redacted; empty when the kind names its subject
+  callId   : Text?    // the model-minted call id, on the tool kinds and ApprovalRequired
+  reason   : Text?    // on ToolDenied: perimeter | policy | selection | unknown
+}
+```
+
+Requirements (**MUST**, for an implementation claiming this capability):
+
+- A signal rides on a **status** event (§4.14). The event's text remains the prose it was; a
+  moment that had no prose before (a request accepted, a draft approved, a source recalled) is
+  emitted as a new status event whose text is a short machine-voiced description of it.
+- Each kind is emitted at the moment the loop makes that decision, in the order the loop makes
+  them, once per decision: a request screened once (§4.6) is accepted or refused once, and a draft
+  revised twice is rejected twice.
+- `Recalled` carries the **kind** of source as its subject — `skills`, `knowledge`, `memory` or
+  `session` — once per kind that contributed to the turn, and never the content recalled.
+- `Redacted` carries the **labels** of what was tokenized (`CARD`, `EMAIL`), never a value: a signal
+  is observability, and a value the redaction withheld from the Brain **MUST NOT** reach the stream.
+- `ToolsOffered` names exactly the tools the turn advertised (§4.15). `ToolDenied` names the tool
+  and says why: the perimeter refused it, a policy refused it, the turn did not offer it, or no
+  catalog owns the name.
+- `ToolStarted` and `ToolCompleted` carry the tool and its call id; a run-once replay (§4.9) that
+  does not perform the act again **MUST NOT** signal `ToolStarted`.
+- A signal is neither an answer nor narration. It **MUST NOT** be concatenated into the result
+  (§4.14), **MUST NOT** enter the observations or the session history (§4.11), and **MUST NOT**
+  change any verdict, route or result: enabling a consumer of signals changes nothing the loop does.
+- It is emitted identically on every door that yields events (§7.6, Invariant 6).
+
+An implementation that carries no signals is conformant; a consumer that reads only text reads
+what it read before, apart from the new status lines that voice moments which had none.
+
 ### 4.15 Selection (Full, OPTIONAL capability)
 
 What an agent **carries** and what a run is **offered** are different things, and an
@@ -1947,6 +2017,10 @@ in whole, belongs to a specialist. Rules (MUST, for an implementation offering t
 - [ ] **Full (optional):** a run that yields its events carries a usage event after every model
       call: the run's running total, the same count the budget bounds, marked estimated when any
       call was, never part of the answer (§3.4, §4.14.1)
+- [ ] **Full (optional):** status events carry signals — what was recalled, each guardian's ruling,
+      the tools offered and denied, an act starting, completing or held for approval, a budget
+      exceeded — in a closed vocabulary, at the moment of the decision, never carrying a redacted
+      value, and never part of the answer (§4.14.2)
 - [ ] **Full (optional):** a repetition bound counts replays only, stops the loop between turns, and
       reports `going_in_circles`; a cancellation, an exhausted budget and an exhausted turn cap each
       report their own failure code beside their status (§3.6, §4.10)

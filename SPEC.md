@@ -1,5 +1,5 @@
 # The Standard for Agents — Specification
-**Version 1.19**
+**Version 1.20**
 
 A **normative, language-neutral** blueprint for building a Tri-Nature agent framework
 in any language (JavaScript, .NET, Go, Rust, Python, …). The reference implementation
@@ -216,6 +216,16 @@ not show a gate accepting, because an accepted request was never said at all. §
 ruled, which tools a turn offered and which it denied, an act starting, completing or waiting for
 a person, a budget running out — carried on status events as structured data beside the prose.
 Optional, additive, and invisible to a consumer that reads only text.
+
+**Version 1.20** says how a streamed run ends when it cannot answer. An exposer that carries the
+stream over a transport (§4.14) has sent its success line with the first event, so when the Brain
+then answers 502 there is nothing left to change but how the stream ends, and the reference host
+ended it by cutting the connection. The first studio built on the stream could say only "the other
+side closed", while the reason sat in a log on another machine, and the log itself said nothing had
+answered when something had. §4.14.3 adds the **error event**: the last event of a stream whose run
+faulted, carrying the same failure record (§3.6) a batched caller is given, with the most specific
+sentence the fault carries. §4.10 now separates a provider that answered with an error from one that
+did not answer at all, so the sentence is the right one.
 
 ---
 
@@ -473,6 +483,8 @@ record Failure {
 | `budget_exhausted` | a token, cost or wall-clock budget ran out (§4.10) |
 | `turns_exhausted` | it reached `MAX_TURNS` still working (§5) |
 | `going_in_circles` | it kept asking for an act the ledger had already answered (§4.10) |
+| `dependency_failed` | something it depends on (the Brain, a tool server, a store) failed or could not be reached (§4.14.3) |
+| `run_failed` | it faulted for any other reason (§4.14.3) |
 
 - An implementation that stops a run for one of these reasons **MUST** report the failure with its
   code, beside the status it already reports. A status says *that* a run did not answer; the code
@@ -1176,6 +1188,9 @@ calling one that is failing.
   whatever should be listening at it. The report **SHOULD** name where the implementation tried
   when the layer that failed knows it, and the native fault **SHOULD** be kept beside it for
   whoever investigates.
+- A provider that answered with an error status (a 500, a 502, a 503) is not unreachable: something
+  was listening and failed the request. It **MUST** be reported as a dependency failure that names
+  the status it answered with, so the person's next step is the provider, not the address.
 
 **Guardian efficiency.** Screening the same unchanged input on every turn is waste, not safety.
 
@@ -1526,6 +1541,43 @@ Requirements (**MUST**, for an implementation claiming this capability):
 
 An implementation that carries no signals is conformant; a consumer that reads only text reads
 what it read before, apart from the new status lines that voice moments which had none.
+
+#### 4.14.3 A run that faults on the wire (Full, OPTIONAL capability)
+
+An exposer that carries the stream over a transport, server-sent events most often, commits to its
+answer's status with the first event it sends: the success line has gone, and the run has not
+finished. When the run then faults (the Brain answers 502, a tool server goes away) the one thing
+the exposer still controls is how the stream ends. A connection that is simply cut says nothing.
+The consumer reads "the other side closed", cannot tell a failed provider from a crashed host or a
+dropped network, and the reason stays in a log the consumer cannot see.
+
+```
+// the last event of a stream whose run faulted
+event Error {
+  text    : Text      // failure.message
+  failure : Failure   // §3.6
+}
+```
+
+Requirements (**MUST**, for an exposer that carries the streamed run over a transport):
+
+- When the run faults after the stream has begun, the exposer **MUST** end the stream with one
+  **error event** and then close it normally. It **MUST NOT** cut the connection without one.
+- The error event carries a failure record (§3.6): the category of the fault, a code, and a message.
+  The code is `dependency_failed` when something the run depends on (the Brain, a tool server, a
+  store) failed or could not be reached, and `run_failed` for any other fault (§3.6).
+- The message is the most specific sentence the implementation's own fault carries: "the brain
+  answered 502 Bad Gateway", "nothing answered at the brain's address". It **MUST NOT** be a native
+  exception's text, a stack trace, or anything the run treats as secret (§4.6, §4.9).
+- The event's text is the message, so a consumer that reads only text reads the reason.
+- The error event is the stream's last event. It is neither an answer nor narration: it **MUST NOT**
+  be concatenated into the result (§4.14) and **MUST NOT** enter the observations or the session
+  history (§4.11).
+- A run the caller cancelled by leaving (§4.10) is not sent an error event: there is no one to read
+  it.
+
+A consumer that does not know the error event reads the stream as it did before: events, then an
+end without an answer.
 
 ### 4.15 Selection (Full, OPTIONAL capability)
 
@@ -2021,6 +2073,10 @@ in whole, belongs to a specialist. Rules (MUST, for an implementation offering t
       the tools offered and denied, an act starting, completing or held for approval, a budget
       exceeded — in a closed vocabulary, at the moment of the decision, never carrying a redacted
       value, and never part of the answer (§4.14.2)
+- [ ] **Full (optional):** an exposer that streams over a transport ends a faulted run's stream with
+      one error event carrying its failure (§3.6) and the most specific sentence the fault carries,
+      and never cuts the connection without one; a provider that answered with an error status is
+      a dependency failure naming that status, never unreachable (§4.10, §4.14.3)
 - [ ] **Full (optional):** a repetition bound counts replays only, stops the loop between turns, and
       reports `going_in_circles`; a cancellation, an exhausted budget and an exhausted turn cap each
       report their own failure code beside their status (§3.6, §4.10)

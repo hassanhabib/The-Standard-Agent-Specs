@@ -1,5 +1,5 @@
 # The Standard for Agents — Specification
-**Version 1.20**
+**Version 1.21**
 
 A **normative, language-neutral** blueprint for building a Tri-Nature agent framework
 in any language (JavaScript, .NET, Go, Rust, Python, …). The reference implementation
@@ -227,6 +227,18 @@ faulted, carrying the same failure record (§3.6) a batched caller is given, wit
 sentence the fault carries. §4.10 now separates a provider that answered with an error from one that
 did not answer at all, so the sentence is the right one.
 
+**Version 1.21** names what a generation is when it is neither a call nor an answer. The native
+contract (§6.2) read every generation without a tool call as the answer, so a model the provider
+stopped at its output limit mid-sentence, or one that returned nothing at all, ended the run with
+that as its result: a person read the model's unfinished working as a draft, and a host that
+refused an empty answer downstream reported a fault where the loop had simply not decided. Each
+host built its own retry inside its brain broker, which is flow control in a broker (Invariant 3),
+and each built it differently. §6.2 now carries the provider's `finishReason` on the generation and
+defines the **non-decision**: a final draft that is empty, or that the provider cut off before a call
+or an answer ended, is not an answer and **MUST NOT** end the loop as one. It is a revision turn
+(§4.3), told what came back, exactly as a malformed call is a turn the agent recovers from (§6.1).
+§3.2 carries the reason on the context, and §4.14.2 adds the `NonDecision` signal.
+
 ---
 
 ## 1. Conformance
@@ -320,6 +332,7 @@ record AgentContext {
   directionType : Text          // DECISION:  written by Think
   payload       : Text          // DECISION:  written by Think
   rawReply      : Text          // DECISION:  written by Think
+  finishReason  : Text          // DECISION:  written by Think — why the model stopped (§6.2); empty on the text path
   result        : Text          // DIRECTION: written by Act
   status        : AgentStatus   // DIRECTION: written by Act
 }
@@ -687,7 +700,9 @@ Required behavior:
   reply into `intent`/`directionType`/`payload`/`rawReply`. It **MAY** run Judge on a final
   answer and loop instead of returning (reflective judgment); when it does and the Judge
   **rejects**, the Judge's **reason MUST be fed back into `observations`** so the next Brain
-  attempt revises against that feedback rather than blind. It **MUST NOT** author prompt text.
+  attempt revises against that feedback rather than blind. A final draft that is a **non-decision**
+  (§6.2) **MUST** be sent back the same way, with what came back fed into `observations`, and
+  **MUST NOT** be judged or returned as the answer. It **MUST NOT** author prompt text.
 - **act** — **MUST** route by `directionType`: **Return** (terminal), **Internal** (a local
   tool), or **External** (out across the boundary). A non-terminal result **MUST** be
   appended to `observations`, and its `status` **MUST** be `Working`.
@@ -1500,6 +1515,7 @@ enum SignalKind {
   JudgeAccepted,     // the judge approved the draft
   JudgeRejected,     // the judge sent the draft back, or refused after its retries
   ContractRejected,  // the draft failed its declared contract and is being revised (§4.2)
+  NonDecision,       // the draft was neither a call nor an answer and is being revised (§6.2)
   ToolsOffered,      // the tools this turn offers the Brain, after selection and the perimeter
   ToolDenied,        // a tool the Brain asked for was not allowed to run
   ApprovalRequired,  // an act is held for a person (§4.9)
@@ -1784,7 +1800,9 @@ record Message {
 
 record ToolCall       { id : Text, name : Text, arguments : Text }   // arguments as JSON
 record ToolDefinition { name : Text, description : Text, parameters : Text }
-record Generation     { content : Text, toolCalls : List<ToolCall>, usage : Usage }
+record Generation     { content : Text, toolCalls : List<ToolCall>, usage : Usage,
+                        finishReason : Text }   // why the model stopped: stop | tool_calls | length |
+                                                // content_filter | empty when the provider named none
 ```
 
 **Advertisement** is unchanged from §6.1: tools are offered as Data, a description is the opt-in,
@@ -1832,6 +1850,18 @@ the result itself, keeping only the most recent calls whole.
 time, because authorization, approval and run-once are judgments about a *single* act (§4.9). An
 implementation **MAY** carry the remainder forward, and **SHOULD** rely on the model re-proposing
 them — run-once makes a repeat of an act already performed cost nothing.
+
+**A non-decision (MUST).** A generation is a decision when it carries a tool call, or words the
+user can read as the answer. One that carries neither is a **non-decision**: `content` empty with no
+call, or `finishReason` of `length` with no complete call, because the provider stopped the model
+before it chose. The broker **MUST** report `finishReason` as the wire said it and **MUST NOT**
+decide anything about it (Invariant 3); the Decision tier **MUST** read it. A non-decision **MUST
+NOT** end the loop as the answer and **MUST NOT** be judged: it is a non-terminal turn the agent
+recovers from, exactly as a malformed call is (§6.1), sent back with what came back fed into
+`observations` (§4.3) and its cost counted (§4.10). An implementation **MAY** bind the next decision
+to a tool call when tools are offered. A `finishReason` of `content_filter` is a refusal (§3.1),
+never an empty answer, because the difference is the only thing the caller can act on. A tool call
+that arrived whole is a decision whatever the reason says.
 
 **Nothing else changes.** Adopting native calls changes how a choice is *read*. Interpretation is
 the only part that differs: the guardians, the perimeter, budgets, redaction (§4.6 applies to every
@@ -2105,6 +2135,10 @@ in whole, belongs to a specialist. Rules (MUST, for an implementation offering t
 - [ ] **Full (optional):** a trimmed conversation keeps every call's request and answer message,
       keeps a replay's original whole while the replay is in view, and never trims the current
       prompt (§6.2)
+- [ ] **Full (optional):** the generation carries the provider's `finishReason`; a final draft that
+      is a non-decision — empty, or cut off before a call or an answer ended — is never judged and
+      never the answer, but a revision turn with what came back fed into `observations`, signalled
+      as `NonDecision`; a `content_filter` generation is a refusal (§3.2, §4.3, §4.14.2, §6.2)
 - [ ] **Full (optional):** boundary redaction hides configured values from **every** model —
       Brain, Gate and Judge alike — and rehydrates the reply; none sees them in the clear (§4.6)
 - [ ] **Full (optional):** a tool allow-list denies disallowed tools at Direction before

@@ -1,5 +1,5 @@
 # The Standard for Agents — Specification
-**Version 1.21**
+**Version 1.22**
 
 A **normative, language-neutral** blueprint for building a Tri-Nature agent framework
 in any language (JavaScript, .NET, Go, Rust, Python, …). The reference implementation
@@ -238,6 +238,19 @@ defines the **non-decision**: a final draft that is empty, or that the provider 
 or an answer ended, is not an answer and **MUST NOT** end the loop as one. It is a revision turn
 (§4.3), told what came back, exactly as a malformed call is a turn the agent recovers from (§6.1).
 §3.2 carries the reason on the context, and §4.14.2 adds the `NonDecision` signal.
+
+**Version 1.22** says what a run that stopped owes the caller about the work it already did.
+A run wrote a page to disk, then asked the Brain what to do next, and the Brain did not answer:
+the loop raised the fault, the caller was handed an error and an empty answer, and the page sat on
+disk with nobody told it existed. The record was there the whole time: the run keeps every act it
+performed so that it can be unwound (§4.9), and the reference implementations already read it to
+say what a run that ran out of turns had changed. §4.10 now makes that the rule for **every** stop
+without an answer: a run that performed a change says **what was done**, from its own record and
+never from anything the Brain wrote, whether it was cancelled, ran out of budget or turns, went in
+circles or **faulted**. And a fault after a change is no longer thrown away with the work: it ends
+the run as a stop, with the failure code §3.6 already names for it and a result that says what
+stands. A fault that found nothing performed surfaces as it did before. §4.14.3 carries the same
+report onto the wire.
 
 ---
 
@@ -503,7 +516,8 @@ record Failure {
   code, beside the status it already reports. A status says *that* a run did not answer; the code
   says *why*, and a caller cannot tell "retry this" from "change the prompt" without it.
 - `message` **MUST** be the same sentence the run's result carries, so a caller reading either one
-  is told the same thing.
+  is told the same thing. When the run performed a change before it stopped, both carry what was
+  done (§4.10).
 - An implementation **MAY** report codes of its own for stops this table does not name. It **MUST
   NOT** reuse one of these codes for a different reason.
 - A run that answered, asked, refused or is waiting for approval **MUST NOT** carry a failure: none
@@ -1189,6 +1203,45 @@ budget, an exhausted turn cap and the repetition bound each with its own code, b
 §4.10 and §5 already require. The status says a run did not answer; the code says which of the four
 stopped it.
 
+**What was done.** A run that stops without an answer may have changed the world before it stopped:
+written a file, sent a message, run a command. The caller is owed that, and the record already
+exists: an implementation offering §3.3 effects keeps every act the run performed so that it can be
+unwound (§4.9). A **change** is a performed act whose risk (§3.3) is not `Safe`.
+
+- A run that stops without an answer — cancelled, out of budget, out of turns, going in circles, or
+  faulted (below) — after it performed a change **MUST** say what it changed in its result, beside
+  the sentence that says why it stopped. A run that changed nothing says what it said before.
+- The report is read from the run's own record of performed acts, **never** from anything the Brain
+  wrote: a model's account of its work is a claim, and the record is the fact.
+- Each change is reported once, in the order performed, as the **tool** and the **scope** it touched
+  (§3.3) — `write_file /project/index.html`; a tool that named no scope is reported by its name
+  alone. The report **MUST NOT** carry the act's arguments or output, because either may hold a
+  value redaction withheld from every model (§4.6) or a result the Gate screened (§4.9).
+- Where compensation (§4.9) ran, the report says what was undone and lists only the changes that
+  **stand**; a change compensation could not undo is still a change that stands.
+- The report is part of the stop, not an answer: the status and code are the ones the stop already
+  carries (§3.6), the result is still not remembered or written to the session as an answer
+  (§4.11), and it reaches every door of the loop identically (§7.6).
+
+**A fault after work.** The Brain, a tool server or a store can fail in the middle of a run (§4.14.3),
+and the reference implementation surfaced that fault to the caller as its categorized error, which
+is the right thing to do for a run that had done nothing yet, and the wrong thing for a run that had
+built something: the error carried no record, the result was empty, and the work the run had
+performed was reported to nobody.
+
+- When the loop faults **after the run performed a change**, the fault **MUST NOT** end the run as a
+  bare error. The run **MUST** end as a stop: status `Failed`, a failure (§3.6) whose category is the
+  fault's, whose code is `dependency_failed` when something the run depends on failed or could not
+  be reached and `run_failed` otherwise, and whose message is the most specific sentence the
+  implementation's own fault carries (§4.14.3) followed by what was done, exactly as above. The
+  fault is still recorded (§4.7) as the fault it was.
+- The run **MUST** still be unwound where compensation is configured (§4.9), before the report is
+  written, so the report says what stands.
+- A fault that found no change performed **MAY** surface as the implementation's categorized error,
+  as before: there is nothing to report, and a caller's handling of a plain fault is unchanged.
+- A cancellation that arrives mid-turn is a cancellation (§4.10), not a fault, whatever the platform
+  raises for the interrupted request.
+
 **Degradation before failure.** An implementation **MAY** track a provider's health and stop
 calling one that is failing.
 
@@ -1591,6 +1644,12 @@ Requirements (**MUST**, for an exposer that carries the streamed run over a tran
   history (§4.11).
 - A run the caller cancelled by leaving (§4.10) is not sent an error event: there is no one to read
   it.
+- A run that faulted after it performed a change ends as a stop rather than as a raised fault
+  (§4.10), so the exposer learns of it from the run's outcome rather than from an exception. It
+  **MUST** end that stream the same way: with one error event whose failure is the outcome's, and
+  whose text is the outcome's result — the reason, and what was done. A consumer that switches on
+  the failure code cannot tell a provider that failed after the first file was written from one that
+  failed before it, and should not have to.
 
 A consumer that does not know the error event reads the stream as it did before: events, then an
 end without an answer.
@@ -2139,6 +2198,12 @@ in whole, belongs to a specialist. Rules (MUST, for an implementation offering t
       is a non-decision — empty, or cut off before a call or an answer ended — is never judged and
       never the answer, but a revision turn with what came back fed into `observations`, signalled
       as `NonDecision`; a `content_filter` generation is a refusal (§3.2, §4.3, §4.14.2, §6.2)
+- [ ] **Full (optional):** a run that stops without an answer after it performed a change says what
+      was done — each change once, as the tool and its scope, read from the run's record and never
+      from the Brain, carrying no argument or output — beside why it stopped; a fault after a change
+      ends the run as a stop with `dependency_failed` or `run_failed` and the same report, never as a
+      bare error with an empty result; an exposer ends such a stream with the error event (§3.6,
+      §4.10, §4.14.3)
 - [ ] **Full (optional):** boundary redaction hides configured values from **every** model —
       Brain, Gate and Judge alike — and rehydrates the reply; none sees them in the clear (§4.6)
 - [ ] **Full (optional):** a tool allow-list denies disallowed tools at Direction before

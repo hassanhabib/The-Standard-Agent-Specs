@@ -518,6 +518,9 @@ record Failure {
 - `message` **MUST** be the same sentence the run's result carries, so a caller reading either one
   is told the same thing. When the run performed a change before it stopped, both carry what was
   done (§4.10).
+- On a streamed run (§4.14) the failure **MUST** also ride the status event that reports the stop,
+  and no other event: the stream's reader is told why in the same place it is told that, and an
+  exposer can end its stream with the error the stop is (§4.14.3) without reading the outcome.
 - An implementation **MAY** report codes of its own for stops this table does not name. It **MUST
   NOT** reuse one of these codes for a different reason.
 - A run that answered, asked, refused or is waiting for approval **MUST NOT** carry a failure: none
@@ -1503,6 +1506,9 @@ Requirements (**MUST**, for an implementation claiming this capability):
   implementation **MUST NOT** fork the loop to provide it.
 - Screened channels remain screened: an event that a guardian withholds on one door (§6.0
   narration) is withheld on every door.
+- A stop (§4.10) is reported as one status event whose text is the outcome's result — the reason,
+  what compensation left, and what was done — and that carries the outcome's failure (§3.6). No
+  other event carries a failure. A stop is not an answer, so it is never an answer event.
 
 An implementation that offers only a batched loop, or only a streamed loop, is unaffected by
 this section.
@@ -1645,9 +1651,12 @@ Requirements (**MUST**, for an exposer that carries the streamed run over a tran
 - A run the caller cancelled by leaving (§4.10) is not sent an error event: there is no one to read
   it.
 - A run that faulted after it performed a change ends as a stop rather than as a raised fault
-  (§4.10), so the exposer learns of it from the run's outcome rather than from an exception. It
-  **MUST** end that stream the same way: with one error event whose failure is the outcome's, and
-  whose text is the outcome's result — the reason, and what was done. A consumer that switches on
+  (§4.10), so the exposer learns of it from the status event that reports the stop, which carries
+  the failure (§4.14), rather than from an exception. It **MUST** end that stream the same way:
+  after that status event, one error event whose failure is the stop's, and whose text is the
+  stop's result — the reason, and what was done. A stop that was not a fault — a budget, the turn
+  cap, a cancellation — carries its failure on its status event too and ends the stream as it
+  always did, without an error event: nothing failed. A consumer that switches on
   the failure code cannot tell a provider that failed after the first file was written from one that
   failed before it, and should not have to.
 

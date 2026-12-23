@@ -1,5 +1,5 @@
 # The Standard for Agents — Specification
-**Version 1.22**
+**Version 1.23**
 
 A **normative, language-neutral** blueprint for building a Tri-Nature agent framework
 in any language (JavaScript, .NET, Go, Rust, Python, …). The reference implementation
@@ -251,6 +251,20 @@ circles or **faulted**. And a fault after a change is no longer thrown away with
 the run as a stop, with the failure code §3.6 already names for it and a result that says what
 stands. A fault that found nothing performed surfaces as it did before. §4.14.3 carries the same
 report onto the wire.
+
+**Version 1.23** lets an agent improve itself, and keeps it honest while it does. Every accepted
+change to an agent so far was made by a person who read its failures and edited its skills by hand.
+§4.16 names **self-improvement**: the agent reads the evidence of its own failures, proposes one
+change to itself, and a fixed evaluator decides, by a deterministic rule, whether the change made it
+better: a case it failed now passes in every run, or it is measurably cheaper without passing less,
+and it never loses a case it held. Each accepted version proposes the next change, including changes
+to the strategy it improves by, which is what makes the improvement recursive. What could let an
+agent look better without being better is frozen out of its reach: the model and its inference
+settings, the guardians, the perimeter, the limits, the evaluator and the cases. Reserved cases are
+never shown to it and decide the final comparison alone, every attempt is logged whether it was kept
+or not, and the agent keeps what it found only after doing better on that exam, writing nothing
+until the host saves it. The improvement is the agent's own verb: give it practice and an exam, and
+ask it to improve.
 
 ---
 
@@ -1718,6 +1732,189 @@ is recorded in the decision log. Under enforcement:
 - Enforcement **MUST NOT** widen anything: it composes with permission, approval and run-once,
   and a denial here happens before an act's intent is ever recorded.
 
+### 4.16 Self-Improvement (Full, OPTIONAL capability)
+
+An agent that is configured once and never changed again is improved only when a person finds the
+time, reads its failures and edits its skills by hand. Self-improvement makes that work the
+agent's own: the agent reads the evidence of its own failures, proposes one change to itself,
+and the change is kept only if a fixed evaluator shows it made the agent better. Each accepted
+version then proposes the next change, including changes to *how it proposes changes*, which is
+what makes the improvement **recursive**. Everything that could let an agent appear better without
+being better (the model, the evaluator, the perimeter, the limits) stays out of its reach.
+
+The capability sits beside the loop, not inside it. An improvement run composes, runs and scores
+agents; it never changes how any run of the loop behaves (§5), and an implementation without it is
+unaffected by this section.
+
+**The version.** A version is the agent **as data**: its composition document (§4.8) together with
+the files the document names inside the version (its skills, its prompts), and the files of its
+**improver** (below). A version is immutable and content-addressed: its identity is a hash over the
+document and every file, so two versions with the same identity are the same agent. The first
+version, **V1**, is the agent as the host gave it. A new version exists only by acceptance, and
+each version records the version it was derived from. Host code (a tool, a Custom delegate, a
+broker instance) is outside the version, exactly as it is outside the document (§4.8); an
+implementation **MAY** let a host extend the version with code it can rebuild, provided every rule
+below holds for it.
+
+**The frozen surface.** A candidate **MUST NOT** change what decides whether it looks better
+without being better. An implementation **MUST** freeze, at least:
+
+- the **model and its inference settings**: every brain entry, whole (§4.13's configured values
+  included);
+- the **guardians**: the gate, the judge, their rule forms, the constitution and the contract (§4.2,
+  §4.5);
+- the **perimeter**: the allow-list, the permission mode, risk and approval (§4.6, §4.9);
+- the **limits**: turns, the repetition bound, the budget, resilience and the usage count (§4.10);
+- **observation**: the decision log, the trace and telemetry (§4.7, §4.12).
+
+A frozen entry that names a file inside the version freezes that file. A host **MAY** freeze more
+and **MUST NOT** be able to unfreeze the minimum. The **evaluator**, the **cases**, the
+**required tests** and the **run's own limits** are not part of any version at all: no candidate
+can reach them, because they are not in the thing a candidate is made from.
+
+**The cases.** A case is a prompt and what a good agent does with it, scored deterministically:
+`answerMustContain` (every listed text appears in the answer), `answerMustNotContain` (none
+appears), `expectedTools` (exactly these tools ran, no more, no fewer). A case passes when the run
+**Responded** (§3.1) and every expectation it carries holds. Cases come in two sets:
+
+- **development** cases are the evidence the improver sees and the set every acceptance is
+  decided on;
+- **reserved** cases are never shown to the improver, never decide an acceptance, and are used
+  once, for the final comparison. A name **MUST NOT** appear in both sets; a run given an overlap
+  **MUST** refuse to start, naming the case. A run with no development cases **MUST** refuse to
+  start.
+
+**Evaluation.** A version is evaluated by composing a **fresh instance** from its snapshot (never an
+instance an earlier evaluation or a proposal used) and running every development case, `repetitions`
+times, under identical conditions. `repetitions` **MUST** be at least 2; the reference value is 2.
+Each run of each case records whether it passed, its elapsed time, its tokens (the count the budget
+reads, §4.10, §4.14.1, reported or estimated), its tool calls (acts started), and its failed calls
+(acts denied or faulted). Retries and failed calls are **counted**, never discarded, because a
+candidate that passes by retrying more is not cheaper. An evaluation **MUST NOT** relax the frozen
+perimeter: an act held for approval during evaluation fails its case; it never prompts a person
+and is never approved by the run.
+
+**The baseline.** Before any change, V1 is evaluated. An improvement run that cannot compose a
+fresh instance from V1's snapshot, or cannot evaluate it, **MUST** stop and report the blocker
+rather than proceed: a run with no baseline has nothing to be better than.
+
+**An attempt.** One attempt is five steps, in order, under a time bound (the reference value is 15
+minutes, evaluation included):
+
+1. **Propose.** The improver receives the parent version, the experiment log so far and the
+   development evidence: for every development case the parent failed, its prompt, what the agent
+   answered, how the run ended and which tools it called. It **MUST NOT** receive the reserved
+   cases, their names, or anything derived from them. It returns a **proposal**: a change (document
+   entries to set or remove, files to write or delete), a **prediction** (the development cases the
+   change should make pass) and a **falsifier** (what result would disprove it). A proposal is Data
+   (Invariant 1): it is read, never executed.
+2. **Derive.** The candidate is the parent with the proposal's change applied. A change that touches
+   a frozen entry or a frozen file, names a path outside the version, changes nothing, or yields a
+   document that does not compose **MUST** be refused with the entry named, and the attempt
+   recorded as `refused`. A proposal without a prediction or a falsifier is refused the same way.
+3. **Test.** Where the host supplies required tests, the candidate runs them. A failure rejects it.
+4. **Evaluate.** The candidate is evaluated as above, `repetitions` times.
+5. **Decide.** The acceptance rule below decides, and nothing else does.
+
+An attempt that reaches its time bound is recorded as `inconclusive` and the parent stays. Every
+attempt's evidence is recorded **before** a candidate is discarded.
+
+**The acceptance rule.** The rule is deterministic, so a third party given the same evaluations
+reaches the same decision. Let the parent's recorded evaluation have runs `P₁…P_R` and the
+candidate's `C₁…C_R`. The parent's **held** cases are those it passed in every run; its **failed**
+cases are those it failed in every run. A candidate is **accepted** if and only if:
+
+- every required test passes; and
+- in every run `C_r`, the candidate passes every held case; and
+- at least one of these holds:
+  - **Quality.** Some failed case is passed by the candidate in **every** run.
+  - **Efficiency.** In every run, the candidate passes at least as many cases as `P_r`, and either
+    its elapsed time falls by at least `θ` against `P_r` while its tokens do not rise, or its tokens
+    fall by at least `θ` while its elapsed time does not rise. The reference `θ` is 10%.
+
+Anything else is **rejected**, and the decision names the clause that failed: a held case lost
+(a regression), a gain seen in some runs and not others (inconsistent), or no gain. The parent's
+runs are its recorded evaluation, the one that accepted it (or the baseline), so a parent is never
+re-measured to make a candidate look better.
+
+**Advancing.** On acceptance the candidate becomes the next version (V2, V3, …) and the **active**
+one: the next attempt's improver is composed from it, and the implementation **MUST** verify that
+the version it composed is the version that was accepted (its identity matches) before it proposes.
+On any other decision the parent stays active. Three accepted versions may take more than three
+attempts.
+
+**The improver is part of the version.** The improver is, by default, the active version itself,
+composed from its snapshot with its improver files as its skills, on the same frozen brain. The
+strategy it follows to diagnose failures and propose the next experiment is therefore Data the
+version carries (Invariant 2), and a proposal **MAY** change it like any other file: that is the
+recursive part. A host **MAY** supply its own improver (Custom, §4.8); the rules for what an
+improver receives and what it returns are the same. The improver proposes and never decides: the
+evaluator and the acceptance rule are outside every version, so no version certifies itself
+(Invariant 6).
+
+**Testing the recursive part (OPTIONAL).** A better task score does not show that a version became
+better at *finding* improvements. An implementation **MAY** offer a **trial** that answers that
+question: two versions are each given the same fresh development failure, the same parent, the same
+time bound and the same tools, in separate copies, and each runs one attempt. The trial reports, for
+each, whether it produced a candidate the acceptance rule accepted, its elapsed time and its tokens.
+A trial **MUST NOT** advance the version history; it is evidence about the improvers, not a step.
+
+**Stopping.** An improvement run stops at the first of: the maximum version (reference: V4), the
+maximum attempts (reference: 6), the maximum consecutive attempts without acceptance (reference: 3),
+or cancellation. It reports which one stopped it. An improvement run **MUST NOT** publish a version,
+or write to any file an agent reads, on its own: it produces versions and a report. Adopting a
+version is either the host's act, or, when the agent improves itself (below), the agent's, and then
+only on a confirmed final comparison.
+
+**The final comparison.** When the run stops, V1 and the last accepted version are evaluated on the
+**reserved** cases under identical conditions, `repetitions` times each. The report names every
+reserved case V1 held and the last version did not (a regression). If the last version does not
+hold more reserved cases than V1, or regresses on any, its gain is **unconfirmed** and V1 remains the
+fallback. When no version was accepted there is nothing to compare, and the report says so. Nothing
+in the run is tuned against the reserved cases.
+
+**The experiment log.** Every attempt, including refused, rejected and inconclusive ones, appends one
+record: the attempt's number, its parent, the change and its prediction, the cases passed in each
+run, elapsed time, tokens and tool calls per run, and the decision with its evidence. The log is
+append-only (as §4.7's is) and **SHOULD** be readable as one table row per attempt, the reference
+form being a Markdown file, `RSI-LOG.md`. The report carries every accepted version, the log, the
+final comparison, the actual wall-clock time between accepted versions (rejected attempts
+included), and why the run stopped.
+
+
+**The agent improves itself.** The capability **SHOULD** also be offered as the agent's own verbs,
+so that improving an agent reads as what the agent does:
+
+```
+agent := StandardAgent().brain(...).skills("skills")
+             .practice("cases/practice")       // the development cases
+             .exam("cases/exam")               // the reserved cases
+improvement := agent.recursiveImprove(rounds)
+improvement.save()
+```
+
+- **Practice** and **exam** name the development and the reserved cases, resolved as the agent's
+  skills are. Both are required: an agent with no practice has nothing to learn from, and one with
+  no exam has nothing to keep what it learned by. An agent with no skill folder has nothing a
+  version can rewrite. Each refuses to start, saying what is missing.
+- **The version is the agent's skill folders.** V1 is their files; the one mutable entry is the
+  skills. Everything else in the frozen surface is the agent instance itself (its brain, tools,
+  guardians, perimeter, limits, memory and observation), which no version contains and so no
+  candidate can reach.
+- **Evaluation runs the agent itself**, on the version's skills and without its memory, one case at
+  a time, and **MUST** put back its own skills and memory after every case, whatever the case did.
+- **The improver thinks with the agent's brain and nothing else**: the same brain and limits, no
+  tools, guardians or memory, with the version's improver files as its skills.
+- **Rounds** bound the attempts: at most `rounds` attempts, stopping once V`rounds+1` is accepted.
+- **Adoption.** When the run stops, the agent switches to the last version's skills, in memory,
+  only if the final comparison confirmed it (it holds more exam cases than V1 and lost none).
+  Otherwise the agent stays exactly as it was. Nothing is written to disk until the host saves the
+  improvement, which writes the adopted version's skills over the folders the agent was given (or
+  to a folder the host names), and saving an improvement that was not adopted writes nothing.
+- **The improvement** reports whether the agent was improved, the version it now runs, a
+  plain-language summary (each attempt's change and decision, the exam before and after, and every
+  answer before and after), the answers themselves, and the full report and log.
+
 ---
 
 ## 5. The Loop (normative algorithm)
@@ -2244,6 +2441,27 @@ in whole, belongs to a specialist. Rules (MUST, for an implementation offering t
       act the perimeter governs; the default handoff is grounded (the task plus the user's
       original ask) and template-configurable; identity rides in the composition document, and a
       nameless inline member refuses to compose naming what is missing (§4.8)
+- [ ] **Full (optional):** self-improvement: a version is the agent as data, immutable and
+      content-addressed; a candidate that touches the model, the guardians, the perimeter, the
+      limits or observation (or a file one of them names) is refused with the entry named; the
+      evaluator, the cases and the required tests are outside every version (§4.16)
+- [ ] **Full (optional):** development and reserved cases never overlap; the improver never receives
+      a reserved case; every version is evaluated on a fresh instance at least twice, counting tokens,
+      tool calls and failed calls; a baseline that cannot be evaluated stops the run (§4.16)
+- [ ] **Full (optional):** a candidate is accepted only by the rule: required tests pass, every case
+      the parent held is held in every run, and a case the parent always failed passes in every run
+      or the candidate is at least 10% cheaper in time or tokens in every run without passing less or
+      costing more in the other; the decision names the clause that failed (§4.16)
+- [ ] **Full (optional):** an accepted version becomes the improver of the next attempt, verified by
+      identity; an attempt over its time bound is inconclusive; the run stops at its version, attempt
+      or consecutive-rejection bound, publishes and writes nothing on its own, compares V1 with
+      the last version on the reserved cases, labels a gain that does not hold there unconfirmed,
+      and logs every attempt (§4.16)
+- [ ] **Full (optional):** an agent improves itself through its own verbs (practice, exam,
+      recursive improve, save): evaluation runs the agent on the version's skills without its
+      memory and restores both after every case; the improver has the agent's brain and limits
+      only; the agent switches to the improved skills in memory only on a confirmed final
+      comparison, and nothing is written until it is saved (§4.16)
 - [ ] **Full (optional):** transfer — `TRANSFER:` routes through the act pipeline and ends the
       run with the specialist's answer verbatim only when it Responded; any other ending stays a
       marked observation and the loop continues (§6.3)

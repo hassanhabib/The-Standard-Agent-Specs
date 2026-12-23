@@ -262,7 +262,9 @@ to the strategy it improves by, which is what makes the improvement recursive. W
 agent look better without being better is frozen out of its reach: the model and its inference
 settings, the guardians, the perimeter, the limits, the evaluator and the cases. Reserved cases are
 never shown to it and decide the final comparison alone, every attempt is logged whether it was kept
-or not, and an improvement run never deploys what it finds.
+or not, and the agent keeps what it found only after doing better on that exam, writing nothing
+until the host saves it. The improvement is the agent's own verb: give it practice and an exam, and
+ask it to improve.
 
 ---
 
@@ -1859,9 +1861,10 @@ A trial **MUST NOT** advance the version history; it is evidence about the impro
 
 **Stopping.** An improvement run stops at the first of: the maximum version (reference: V4), the
 maximum attempts (reference: 6), the maximum consecutive attempts without acceptance (reference: 3),
-or cancellation. It reports which one stopped it. An improvement run **MUST NOT** deploy, publish,
-or replace the agent a host serves: it produces versions and a report, and adopting a version is
-the host's act.
+or cancellation. It reports which one stopped it. An improvement run **MUST NOT** publish a version,
+or write to any file an agent reads, on its own: it produces versions and a report. Adopting a
+version is either the host's act, or, when the agent improves itself (below), the agent's, and then
+only on a confirmed final comparison.
 
 **The final comparison.** When the run stops, V1 and the last accepted version are evaluated on the
 **reserved** cases under identical conditions, `repetitions` times each. The report names every
@@ -1877,6 +1880,40 @@ append-only (as §4.7's is) and **SHOULD** be readable as one table row per atte
 form being a Markdown file, `RSI-LOG.md`. The report carries every accepted version, the log, the
 final comparison, the actual wall-clock time between accepted versions (rejected attempts
 included), and why the run stopped.
+
+
+**The agent improves itself.** The capability **SHOULD** also be offered as the agent's own verbs,
+so that improving an agent reads as what the agent does:
+
+```
+agent := StandardAgent().brain(...).skills("skills")
+             .practice("cases/practice")       // the development cases
+             .exam("cases/exam")               // the reserved cases
+improvement := agent.recursiveImprove(rounds)
+improvement.save()
+```
+
+- **Practice** and **exam** name the development and the reserved cases, resolved as the agent's
+  skills are. Both are required: an agent with no practice has nothing to learn from, and one with
+  no exam has nothing to keep what it learned by. An agent with no skill folder has nothing a
+  version can rewrite. Each refuses to start, saying what is missing.
+- **The version is the agent's skill folders.** V1 is their files; the one mutable entry is the
+  skills. Everything else in the frozen surface is the agent instance itself (its brain, tools,
+  guardians, perimeter, limits, memory and observation), which no version contains and so no
+  candidate can reach.
+- **Evaluation runs the agent itself**, on the version's skills and without its memory, one case at
+  a time, and **MUST** put back its own skills and memory after every case, whatever the case did.
+- **The improver thinks with the agent's brain and nothing else**: the same brain and limits, no
+  tools, guardians or memory, with the version's improver files as its skills.
+- **Rounds** bound the attempts: at most `rounds` attempts, stopping once V`rounds+1` is accepted.
+- **Adoption.** When the run stops, the agent switches to the last version's skills, in memory,
+  only if the final comparison confirmed it (it holds more exam cases than V1 and lost none).
+  Otherwise the agent stays exactly as it was. Nothing is written to disk until the host saves the
+  improvement, which writes the adopted version's skills over the folders the agent was given (or
+  to a folder the host names), and saving an improvement that was not adopted writes nothing.
+- **The improvement** reports whether the agent was improved, the version it now runs, a
+  plain-language summary (each attempt's change and decision, the exam before and after, and every
+  answer before and after), the answers themselves, and the full report and log.
 
 ---
 
@@ -2417,9 +2454,14 @@ in whole, belongs to a specialist. Rules (MUST, for an implementation offering t
       costing more in the other; the decision names the clause that failed (§4.16)
 - [ ] **Full (optional):** an accepted version becomes the improver of the next attempt, verified by
       identity; an attempt over its time bound is inconclusive; the run stops at its version, attempt
-      or consecutive-rejection bound, never deploys, compares V1 with the last version on the
-      reserved cases, labels a gain that does not hold there unconfirmed, and logs every attempt
-      (§4.16)
+      or consecutive-rejection bound, publishes and writes nothing on its own, compares V1 with
+      the last version on the reserved cases, labels a gain that does not hold there unconfirmed,
+      and logs every attempt (§4.16)
+- [ ] **Full (optional):** an agent improves itself through its own verbs (practice, exam,
+      recursive improve, save): evaluation runs the agent on the version's skills without its
+      memory and restores both after every case; the improver has the agent's brain and limits
+      only; the agent switches to the improved skills in memory only on a confirmed final
+      comparison, and nothing is written until it is saved (§4.16)
 - [ ] **Full (optional):** transfer — `TRANSFER:` routes through the act pipeline and ends the
       run with the specialist's answer verbatim only when it Responded; any other ending stays a
       marked observation and the loop continues (§6.3)

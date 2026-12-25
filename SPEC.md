@@ -1,5 +1,5 @@
 # The Standard for Agents — Specification
-**Version 1.23**
+**Version 1.24**
 
 A **normative, language-neutral** blueprint for building a Tri-Nature agent framework
 in any language (JavaScript, .NET, Go, Rust, Python, …). The reference implementation
@@ -265,6 +265,17 @@ never shown to it and decide the final comparison alone, every attempt is logged
 or not, and the agent keeps what it found only after doing better on that exam, writing nothing
 until the host saves it. The improvement is the agent's own verb: give it practice and an exam, and
 ask it to improve.
+
+**Version 1.24** opens the other two natures. §4.16 let an agent rewrite what it was taught and froze
+the rest of it. §4.17 names **self-modification**: an agent may rewrite any of its three natures, some
+or all: its **Data** (skills, tables, settings, memory it carries as files), its **Direction** (the
+source code of its own tools) and its **Decision** (which brain it thinks with, and, where an
+implementation offers it, a brain it tuned or made). What kept §4.16 honest does not move. The
+evaluator, the cases, the rule, the guardians, the perimeter and the limits stay outside every
+version. Code the agent writes is compiled, held to a list of what it may touch and run in a process
+that holds none of the host's keys. A brain is chosen from the ones the host offered. A version is all
+three natures together, so going back to one is one act, and every version the agent has been can be
+gone back to.
 
 ---
 
@@ -1760,7 +1771,7 @@ below holds for it.
 without being better. An implementation **MUST** freeze, at least:
 
 - the **model and its inference settings**: every brain entry, whole (§4.13's configured values
-  included);
+  included), except that a host **MAY** open the choice of model as §4.17 allows;
 - the **guardians**: the gate, the judge, their rule forms, the constitution and the contract (§4.2,
   §4.5);
 - the **perimeter**: the allow-list, the permission mode, risk and approval (§4.6, §4.9);
@@ -1914,6 +1925,136 @@ improvement.save()
 - **The improvement** reports whether the agent was improved, the version it now runs, a
   plain-language summary (each attempt's change and decision, the exam before and after, and every
   answer before and after), the answers themselves, and the full report and log.
+
+### 4.17 Self-Modification Across the Three Natures (Full, OPTIONAL capability)
+
+§4.16 lets an agent rewrite its skills. That reaches one nature of three. An agent whose tool computes
+the wrong thing cannot be taught out of it by a better skill, and an agent whose brain is too small
+for its work cannot be helped by either. Self-modification lets the agent rewrite **whatever it is made
+of**, under the same judge.
+
+Everything in §4.16 holds here except where this section says otherwise. An implementation offering
+this capability **MUST** also offer §4.16.
+
+**The three natures, as what a version carries.**
+
+| Nature | What the agent may rewrite | In the version |
+| --- | --- | --- |
+| **Data**, what it has | its skills, its improver files, its data files: tables, settings, any static content | files |
+| **Direction**, what it does | the source code of its own tools | source files |
+| **Decision**, what it thinks with | which brain it runs, from the ones the host offered | one entry naming a brain, beside the frozen list |
+
+A host opens a nature by giving the agent something of it. A nature the host gave nothing of is frozen,
+and an implementation **MUST NOT** open one by default. A change **MAY** touch one nature, several or
+all three. The brain's **endpoint and credentials** are not part of any version: a version names a
+brain and **MUST NOT** carry a key or an address.
+
+**What stays frozen.** Opening the brain relaxes one line of §4.16's frozen surface: the model. The
+rest of that surface **MUST** stay frozen: the guardians, the perimeter, the limits and observation.
+So **MUST** the list of brains, the host's own tools, the sandbox and its limits, and the loop itself
+(§5). The evaluator, the cases, the required tests, the acceptance rule and the run's limits are
+outside every version, as before. A guardian that shares the agent's brain by default **MUST** keep the
+brain it had when the version changes its own: an agent that could swap its judge's model would be
+choosing its judge (Invariant 6).
+
+**The agent's own code.** Code an agent wrote is untrusted input that happens to compile. An
+implementation **MUST**:
+
+1. **Compile it apart.** Compiling and describing the code **MUST NOT** run any of it. A tool's name
+   and description are read from the source.
+2. **Hold it to a list.** Every type and member the code uses is resolved and checked against a list
+   of what is **allowed**. What the list does not name is refused. The list **MUST NOT** include files,
+   the network, processes, the environment, threads, native code, reflection or dynamic loading.
+3. **Refuse before running.** Code that does not compile, touches what it may not, or declares a tool
+   whose name a host tool holds **MUST** be refused, with the place and the reason, and the attempt
+   recorded as `refused`. The reason goes in the log, where the next attempt reads it.
+4. **Run it in a sandbox.** Every call runs in a process other than the host's, with an environment
+   that carries **none of the host's secrets**, a working folder of its own, a memory limit and a time
+   limit past which the whole process tree is stopped. The implementation **SHOULD** also cut the
+   sandbox off the network at the operating system, and **MUST** say, where it cannot, that the list
+   in rule 2 is what stands in its place.
+5. **Hand it its data.** The version's data files are passed to the call. The code opens none.
+6. **Treat it as a tool like any other.** What it does passes the perimeter (§4.9), and what it returns
+   is an observation, screened as any tool's is (§4.6). A failure in it is an observation too, never a
+   fault of the run.
+
+The rules hold for the first version's code as well as every later one's. An implementation **MUST NOT**
+load the agent's own code into the host's process, in evaluation or after adoption.
+
+**The brain: swap.** The host offers a list of brains, all reachable through what it already configured.
+A candidate **MAY** name any of them, and naming one outside the list **MUST** be refused. The swapped
+brain is the version's brain everywhere: it answers the cases, and once accepted it is the brain that
+proposes the next change. That is a risk the rule already prices: a brain that is worse at the work is
+rejected, and one that is better at the work and worse at improving is visible in the log.
+
+**The brain: tune and create (OPTIONAL).** An implementation **MAY** let a candidate carry a brain that
+did not exist before: one **tuned** from a brain on the list, or one **created**. Where it does:
+
+- The training run is the host's, not the agent's. The agent proposes a **recipe**: the base brain (for
+  tuning), the training data as files of the version, and the settings the host opened. The host runs
+  it under its own budget, and a recipe over that budget **MUST** be refused before it starts.
+- The training data **MUST NOT** contain a reserved case or anything derived from one, and **MUST NOT**
+  contain a development case's expected answer word for word. An implementation **MUST** check both and
+  refuse the recipe that fails.
+- The result is **immutable and content-addressed**. The version names the brain by a hash of its
+  weights and records the recipe that made it. A brain that cannot be named that way **MUST NOT** enter
+  a version.
+- The new brain is a **candidate**, not a version. It is evaluated, accepted or rejected exactly as any
+  other change, at no lower bar because it cost more to make.
+- Its weights are data the sandbox rules extend to: a brain in a format that can execute code on load
+  **MUST** be refused.
+- A rejected brain **MUST** leave nothing serving. An accepted one stays available for as long as any
+  version the agent can go back to names it.
+
+**Rounds.** A run **MAY** say which natures each round opens, one, several or all. A change outside what
+its round opens is refused. Opening one nature at a time tells the reader of the log which nature a
+gain came from; opening all lets the agent find the cause for itself. The improver **MUST** be told what
+its round opens.
+
+**The sandbox is where a version is tried.** A candidate is evaluated without becoming the agent: it
+runs beside it, with its memory off, and the agent's own shape (its skills, its code, its brain) is put
+back after every case, whatever the case did. The acceptance rule is §4.16's. A candidate has to
+**beat** its parent; one that only matches it is rejected.
+
+**Going back.** A version is one thing, so a rollback is too: skills, data, code and brain return
+together, and an implementation **MUST NOT** restore one nature without the others. There are three
+occasions, and an implementation **MUST** offer all of them:
+
+1. **A candidate loses.** The parent stays active and the candidate is discarded, its evidence logged.
+2. **The exam is not passed.** The last version does not hold more reserved cases than V1, or loses one
+   V1 held: the agent goes back to V1, however many versions it accepted on the way.
+3. **It is asked to.** After adoption the agent can go back to any version it accepted in that run, by
+   name, or to the one before. Going back changes no history: the version it left can be returned to.
+
+A version **MUST** be verified by its identity when it is loaded. An implementation **SHOULD** offer to
+keep every version on disk, so that going back survives a restart.
+
+**What the host is told.** An implementation **SHOULD** report the run as it happens: each case a version
+ran, each change and the natures it touches, each promotion with the evidence for it, each rollback
+with the reason, and the exam. A person watching can then see the judge decide.
+
+**What this does not make safe.** The rule measures the cases and nothing else. An agent that satisfies
+them in a way its host would not want has passed. The cases are therefore the host's statement of what
+better means, and a host **SHOULD** review a version's changes before saving them over its own files,
+the code above all.
+
+**The agent's verbs.** §4.16's verbs, with what each nature adds:
+
+```
+agent := StandardAgent().brain(...)
+             .skills("skills").data("data")    // Data
+             .code("code")                     // Direction
+             .brains("model-b", "model-c")     // Decision: the ones it may swap to
+             .practice("cases/practice")
+             .exam("cases/exam")
+improvement := agent.recursiveImprove(Data, Code, Brain)   // one round each
+agent.revert()                                 // back to the version before
+improvement.save()
+```
+
+Saving writes the skills, the data and the code over the folders the host gave. It **MUST NOT** change
+the host's configuration to name another brain; it reports the brain the version runs, and the host
+decides.
 
 ---
 
@@ -2462,6 +2603,19 @@ in whole, belongs to a specialist. Rules (MUST, for an implementation offering t
       memory and restores both after every case; the improver has the agent's brain and limits
       only; the agent switches to the improved skills in memory only on a confirmed final
       comparison, and nothing is written until it is saved (§4.16)
+- [ ] **Full (optional):** self-modification: a version carries its data, its own code and the name of
+      its brain, and never a key or an address; a nature the host gave nothing of is frozen; the
+      guardians, the perimeter, the limits, the host's tools, the list of brains and the sandbox
+      stay frozen whatever is opened, and a guardian's brain does not change with the agent's (§4.17)
+- [ ] **Full (optional):** the agent's own code is compiled and described without running, refused
+      with the place and the reason when it touches anything the allowed list does not name or takes
+      a host tool's name, and runs only in another process with none of the host's secrets, a memory
+      limit and a time limit (§4.17)
+- [ ] **Full (optional):** a brain outside the offered list is refused; an accepted brain proposes the
+      next change; a tuned or created brain, where offered, is trained by the host within its budget,
+      never on a reserved case, named by the hash of its weights, and judged like any change (§4.17)
+- [ ] **Full (optional):** going back restores all three natures together: when a candidate loses, when
+      the exam is not passed, and when the agent is asked to (§4.17)
 - [ ] **Full (optional):** transfer — `TRANSFER:` routes through the act pipeline and ends the
       run with the specialist's answer verbatim only when it Responded; any other ending stays a
       marked observation and the loop continues (§6.3)
